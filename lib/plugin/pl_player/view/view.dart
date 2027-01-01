@@ -147,9 +147,15 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   Offset? _initialFocalPoint;
 
   // 全屏下从左边缘向右滑动返回上一级（等价于系统返回键）
-  static const double _kBackSwipeEdgeWidth = 72.0;
-  static const double _kBackSwipeTriggerDistance = 100.0;
+  static const double _kBackSwipeEdgeWidth = 96.0;
+  static const double _kBackSwipeTriggerDistance = 56.0;
   double _backSwipeDx = 0;
+
+  // 全屏返回手势：直接监听原始指针事件，不依赖手势识别器/竞技场，
+  // 这样从屏幕最左边缘起手也不会被“边缘保护”或上层控件拦截。
+  int? _fsBackPointer;
+  Offset? _fsBackStart;
+  bool _backHandling = false;
 
   bool _pauseDueToPauseUponEnteringBackgroundMode = false;
 
@@ -974,16 +980,18 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       final dx = cumulativeDelta.dx.abs();
       final dy = cumulativeDelta.dy.abs();
 
+      // 全屏下从左边缘向右滑动 -> 返回上一级（优先于其他手势，容忍轻微斜向）
+      if (isFullScreen &&
+          !plPlayerController.controlsLock.value &&
+          _initialFocalPoint!.dx <= _kBackSwipeEdgeWidth &&
+          cumulativeDelta.dx > 6 &&
+          cumulativeDelta.dx > dy * 0.8) {
+        _gestureType = .back;
+        _backSwipeDx = cumulativeDelta.dx;
+        return;
+      }
+
       if (dx > 3 * dy) {
-        // 全屏下从左边缘向右滑动 -> 返回上一级（优先于水平拖动快进/快退）
-        if (isFullScreen &&
-            !plPlayerController.controlsLock.value &&
-            _initialFocalPoint!.dx <= _kBackSwipeEdgeWidth &&
-            cumulativeDelta.dx > 0) {
-          _gestureType = .back;
-          _backSwipeDx = cumulativeDelta.dx;
-          return;
-        }
         final size = this.size;
         _topDy = size.height * _kDismissGestureHRatio;
         _topLeftDx = size.width * _kDismissGestureHRatio;
@@ -1121,7 +1129,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       _onHorizontalDragEnd();
     } else if (_gestureType == .back) {
       if (_backSwipeDx >= _kBackSwipeTriggerDistance ||
-          (_backSwipeDx >= 50 &&
+          (_backSwipeDx >= 36 &&
               details.velocity.pixelsPerSecond.dx > 400)) {
         _backFromFullScreen();
       }
@@ -1132,15 +1140,24 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   }
 
   Future<void> _backFromFullScreen() async {
-    if (!isFullScreen || plPlayerController.controlsLock.value) return;
-    // 退出全屏：恢复屏幕方向/系统栏，并让视频页 PopScope 的 canPop 变为 true
-    await plPlayerController.triggerFullScreen(status: false);
-    if (!mounted) return;
-    await WidgetsBinding.instance.endOfFrame;
-    if (!mounted) return;
-    showSystemBar();
-    // 等价于系统返回键：只退回进入播放页前的那一级路由
-    Get.back();
+    if (_backHandling ||
+        !isFullScreen ||
+        plPlayerController.controlsLock.value) {
+      return;
+    }
+    _backHandling = true;
+    try {
+      // 退出全屏：恢复屏幕方向/系统栏，并让视频页 PopScope 的 canPop 变为 true
+      await plPlayerController.triggerFullScreen(status: false);
+      if (!mounted) return;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      showSystemBar();
+      // 等价于系统返回键：只退回进入播放页前的那一级路由
+      Get.back();
+    } finally {
+      _backHandling = false;
+    }
   }
 
   void onDoubleTapDownMobile(TapDownDetails details) {
@@ -1233,6 +1250,10 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   static const _kOffsetThreshold = 25.0;
   bool _isPositionAllowed(Offset offset) {
     final size = this.size;
+    // 全屏下左侧边缘用于右滑返回，不能按普通边缘保护屏蔽掉
+    if (isFullScreen && offset.dx <= _kBackSwipeEdgeWidth) {
+      return true;
+    }
     if (offset.dx < _kOffsetThreshold ||
         offset.dy < _kOffsetThreshold ||
         offset.dx > size.width - _kOffsetThreshold ||
@@ -1255,6 +1276,15 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         _pendingFullScreenToggle = (!isFullScreen, isSecondaryBtn);
         return;
       }
+    }
+
+    // 全屏下从左边缘起手：直接追踪该指针的移动，不依赖手势识别器
+    if (_fsBackPointer == null &&
+        isFullScreen &&
+        !plPlayerController.controlsLock.value &&
+        event.localPosition.dx <= _kBackSwipeEdgeWidth) {
+      _fsBackPointer = event.pointer;
+      _fsBackStart = event.localPosition;
     }
 
     final controlsUnlock = !plPlayerController.controlsLock.value;
@@ -1282,7 +1312,43 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     }
   }
 
+  void _onPointerMove(PointerMoveEvent event) {
+    if (event.pointer != _fsBackPointer) return;
+    final start = _fsBackStart;
+    if (start == null) {
+      _resetFsBackPointer();
+      return;
+    }
+    if (!isFullScreen || plPlayerController.controlsLock.value) {
+      _resetFsBackPointer();
+      return;
+    }
+    final delta = event.localPosition - start;
+    final dx = delta.dx;
+    final dy = delta.dy.abs();
+    // 向左或明显纵向滑动：放弃返回手势，交回原有手势逻辑
+    if (dx <= 0 || (dy > 16 && dy > dx * 1.2)) {
+      _resetFsBackPointer();
+      return;
+    }
+    if (dx >= _kBackSwipeTriggerDistance) {
+      _resetFsBackPointer();
+      // 阻止手势识别器把这段位移继续当成快进/快退
+      _gestureType = .back;
+      _backSwipeDx = 0;
+      _backFromFullScreen();
+    }
+  }
+
+  void _resetFsBackPointer() {
+    _fsBackPointer = null;
+    _fsBackStart = null;
+  }
+
   void _onPointerUp(PointerUpEvent event) {
+    if (event.pointer == _fsBackPointer) {
+      _resetFsBackPointer();
+    }
     final pending = _pendingFullScreenToggle;
     if (pending == null || event.buttons != 0) {
       return;
@@ -1300,6 +1366,9 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   }
 
   void _onPointerCancel(PointerCancelEvent event) {
+    if (event.pointer == _fsBackPointer) {
+      _resetFsBackPointer();
+    }
     _pendingFullScreenToggle = null;
   }
 
@@ -2050,6 +2119,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         onPointerPanZoomUpdate: _onPointerPanZoomUpdate,
         onPointerPanZoomEnd: _onPointerPanZoomEnd,
         onPointerDown: _onPointerDown,
+        onPointerMove: _onPointerMove,
         onPointerUp: _onPointerUp,
         onPointerCancel: _onPointerCancel,
         onPanStart: _onPanStart,

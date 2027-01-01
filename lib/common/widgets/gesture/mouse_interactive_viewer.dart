@@ -38,6 +38,7 @@ class MouseInteractiveViewer extends StatefulWidget {
     this.pointerSignalFallback,
     this.onPointerPanZoomUpdate,
     this.onPointerPanZoomEnd,
+    this.onPointerMove,
     this.onPointerUp,
     this.onPointerCancel,
     required this.onPointerDown,
@@ -75,6 +76,7 @@ class MouseInteractiveViewer extends StatefulWidget {
   final PointerSignalEventListener? pointerSignalFallback;
   final PointerPanZoomUpdateEventListener? onPointerPanZoomUpdate;
   final PointerPanZoomEndEventListener? onPointerPanZoomEnd;
+  final PointerMoveEventListener? onPointerMove;
   final PointerUpEventListener? onPointerUp;
   final PointerCancelEventListener? onPointerCancel;
   final PointerDownEventListener onPointerDown;
@@ -702,6 +704,7 @@ class _MouseInteractiveViewerState extends State<MouseInteractiveViewer>
       behavior: HitTestBehavior.opaque,
       onPointerSignal: _receivedPointerSignal,
       onPointerDown: widget.onPointerDown,
+      onPointerMove: widget.onPointerMove,
       onPointerUp: widget.onPointerUp,
       onPointerCancel: widget.onPointerCancel,
       onPointerPanZoomStart: _scaleGestureRecognizer.addPointerPanZoom,
