@@ -1,0 +1,8 @@
+name: Runner Probe
+on:
+  workflow_dispatch:
+jobs:
+  linux-probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "linux runner ok"
