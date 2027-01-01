@@ -30,7 +30,6 @@ import 'package:PiliPlus/pages/common/common_intro_controller.dart';
 import 'package:PiliPlus/pages/danmaku/danmaku_model.dart';
 import 'package:PiliPlus/pages/live_room/widgets/bottom_control.dart'
     as live_bottom;
-import 'package:PiliPlus/pages/main/controller.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/pgc/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/controller.dart';
@@ -147,7 +146,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   GestureType? _gestureType;
   Offset? _initialFocalPoint;
 
-  // 全屏下从左边缘向右滑动直接返回主页
+  // 全屏下从左边缘向右滑动返回上一级（等价于系统返回键）
   static const double _kBackSwipeEdgeWidth = 72.0;
   static const double _kBackSwipeTriggerDistance = 100.0;
   double _backSwipeDx = 0;
@@ -976,12 +975,12 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       final dy = cumulativeDelta.dy.abs();
 
       if (dx > 3 * dy) {
-        // 全屏下从左边缘向右滑动 -> 直接返回主页（优先于水平拖动快进/快退）
+        // 全屏下从左边缘向右滑动 -> 返回上一级（优先于水平拖动快进/快退）
         if (isFullScreen &&
             !plPlayerController.controlsLock.value &&
             _initialFocalPoint!.dx <= _kBackSwipeEdgeWidth &&
             cumulativeDelta.dx > 0) {
-          _gestureType = .backHome;
+          _gestureType = .back;
           _backSwipeDx = cumulativeDelta.dx;
           return;
         }
@@ -1067,7 +1066,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       }
 
       _onHorizontalDragUpdate(delta.dx);
-    } else if (_gestureType == .backHome) {
+    } else if (_gestureType == .back) {
       _backSwipeDx = details.localFocalPoint.dx - _initialFocalPoint!.dx;
     } else if (_gestureType == .left) {
       // 左边区域 👈
@@ -1120,11 +1119,11 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   void _onPanEnd(ScaleEndDetails details) {
     if (_gestureType == .horizontal) {
       _onHorizontalDragEnd();
-    } else if (_gestureType == .backHome) {
+    } else if (_gestureType == .back) {
       if (_backSwipeDx >= _kBackSwipeTriggerDistance ||
           (_backSwipeDx >= 50 &&
               details.velocity.pixelsPerSecond.dx > 400)) {
-        _backToHomeFromFullScreen();
+        _backFromFullScreen();
       }
     }
     _initialFocalPoint = null;
@@ -1132,7 +1131,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     _gestureType = null;
   }
 
-  Future<void> _backToHomeFromFullScreen() async {
+  Future<void> _backFromFullScreen() async {
     if (!isFullScreen || plPlayerController.controlsLock.value) return;
     // 退出全屏：恢复屏幕方向/系统栏，并让视频页 PopScope 的 canPop 变为 true
     await plPlayerController.triggerFullScreen(status: false);
@@ -1140,14 +1139,8 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) return;
     showSystemBar();
-    if (Get.isRegistered<MainController>()) {
-      final mainController = Get.find<MainController>();
-      if (mainController.selectedIndex.value != 0) {
-        mainController.setIndex(0);
-      }
-    }
-    // 关闭播放器并直接退回根路由（主页）
-    plPlayerController.onCloseAll();
+    // 等价于系统返回键：只退回进入播放页前的那一级路由
+    Get.back();
   }
 
   void onDoubleTapDownMobile(TapDownDetails details) {
@@ -1318,10 +1311,10 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       final dx = pan.dx.abs();
       final dy = pan.dy.abs();
       if (dx > 3 * dy) {
-        // 全屏下触控板从左边缘向右滑动 -> 直接返回主页
+        // 全屏下触控板从左边缘向右滑动 -> 返回上一级
         final startDx = event.localPosition.dx - pan.dx;
         if (isFullScreen && startDx <= _kBackSwipeEdgeWidth && pan.dx > 0) {
-          _gestureType = .backHome;
+          _gestureType = .back;
           _backSwipeDx = pan.dx;
           return;
         }
@@ -1333,7 +1326,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       return;
     }
 
-    if (_gestureType == .backHome) {
+    if (_gestureType == .back) {
       _backSwipeDx = event.pan.dx;
       return;
     }
@@ -1365,9 +1358,9 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   void _onPointerPanZoomEnd(PointerPanZoomEndEvent event) {
     if (_gestureType == .horizontal) {
       _onHorizontalDragEnd();
-    } else if (_gestureType == .backHome &&
+    } else if (_gestureType == .back &&
         _backSwipeDx >= _kBackSwipeTriggerDistance) {
-      _backToHomeFromFullScreen();
+      _backFromFullScreen();
     }
     _gestureType = null;
     _backSwipeDx = 0;
