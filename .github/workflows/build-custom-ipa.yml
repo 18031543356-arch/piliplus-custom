@@ -1,0 +1,63 @@
+name: Build Custom PiliPlus IPA
+
+# 手动触发：在 GitHub 仓库 Actions -> Build Custom PiliPlus IPA -> Run workflow
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios-unsigned:
+    name: Build unsigned iOS IPA
+    runs-on: macos-26
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Unpack source zip (if uploaded)
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Path $env:GITHUB_WORKSPACE -Filter '*.zip' -File |
+              Select-Object -First 1
+          if ($zip) {
+            Write-Host "Unpacking $($zip.Name)"
+            Expand-Archive -Path $zip.FullName -DestinationPath $env:GITHUB_WORKSPACE -Force
+            git config user.name ci
+            git config user.email ci@example.com
+            git add -A
+            git commit -m 'unpack custom source' --allow-empty
+          }
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: pubspec.yaml
+
+      - name: Prepare build config
+        shell: pwsh
+        run: |
+          $data = @{
+            'pili.name' = '2.2.2'
+            'pili.code' = 5743
+            'pili.hash' = (git rev-parse HEAD).Trim()
+            'pili.time' = [int]([DateTimeOffset]::Now.ToUnixTimeSeconds())
+          }
+          $data | ConvertTo-Json -Compress | Out-File 'pili_release.json' -Encoding UTF8
+
+      - name: Apply Flutter framework patches
+        shell: pwsh
+        run: lib/scripts/patch.ps1 iOS
+
+      - name: Build iOS (unsigned)
+        run: |
+          flutter build ios --release --no-codesign --dart-define-from-file=pili_release.json --no-pub
+          ln -sf ./build/ios/iphoneos Payload
+          find Payload/Runner.app/Frameworks -type d -name "*.framework" -exec codesign --force --sign - --preserve-metadata=identifier,entitlements {} \;
+          zip -r9 PiliPlus_2.2.2_custom.ipa Payload/Runner.app
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: PiliPlus_2_2_2_custom_ipa
+          path: PiliPlus_2.2.2_custom.ipa
