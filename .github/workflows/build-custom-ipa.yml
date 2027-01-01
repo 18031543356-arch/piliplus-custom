@@ -3,11 +3,16 @@ name: Build Custom PiliPlus IPA
 # 手动触发：在 GitHub 仓库 Actions -> Build Custom PiliPlus IPA -> Run workflow
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner label (macos-26 / xcode-27 / macos-26-intel / macos-15)"
+        required: false
+        default: "macos-26"
 
 jobs:
   build-ios-unsigned:
     name: Build unsigned iOS IPA
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -48,6 +53,30 @@ jobs:
       - name: Apply Flutter framework patches
         shell: pwsh
         run: lib/scripts/patch.ps1 iOS
+
+      # connectivity_plus 7.x 使用 iOS 26 SDK 才有的 NWPath.isUltraConstrained；
+      # 在较旧 Xcode（macos-15 镜像）上编译时用编译器版本条件把它包起来。
+      - name: Patch connectivity_plus for older Xcode
+        shell: bash
+        run: |
+          F=$(find "$HOME/.pub-cache/hosted/pub.dev" -path '*connectivity_plus-*/ios/connectivity_plus/Sources/connectivity_plus/PathMonitorConnectivityProvider.swift' | head -1)
+          echo "patching: $F"
+          if [ -n "$F" ] && ! grep -q "compiler(>=6.2)" "$F"; then
+            python3 - "$F" <<'PY'
+          import re, sys
+          p = sys.argv[1]
+          s = open(p, encoding="utf-8").read()
+          pat = re.compile(r"(?m)^([ \t]*)(if #available\(iOS 26\.0, \*\), path\.isUltraConstrained \{\n[ \t]*types\.append\(\.satellite\)\n[ \t]*\})")
+          new_s, n = pat.subn(lambda m: "#if compiler(>=6.2)\n" + m.group(1) + m.group(2) + "\n#endif", s)
+          if n:
+              open(p, "w", encoding="utf-8").write(new_s)
+              print("patched", n)
+          else:
+              print("pattern not found, skipping")
+          PY
+          else
+            echo "already patched or not found"
+          fi
 
       - name: Build iOS (unsigned)
         run: |
