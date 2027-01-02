@@ -846,6 +846,67 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
   }
 
+  Future<Player>? _initPlayerFuture;
+
+  /// 视频页打开时立即预热播放器内核（与视频地址请求并行），缩短起播等待
+  void prewarmPlayer() {
+    if (_videoPlayerController != null ||
+        _initPlayerFuture != null ||
+        _playerCount == 0) {
+      return;
+    }
+    _ensurePlayer().then<void>((_) {}, onError: (_) {});
+  }
+
+  /// 复用已创建或正在创建中的播放器内核，避免重复创建
+  Future<Player> _ensurePlayer() {
+    final player = _videoPlayerController;
+    if (player != null) {
+      return Future.value(player);
+    }
+    final existing = _initPlayerFuture;
+    if (existing != null) {
+      return existing;
+    }
+    late final Future<Player> future;
+    future = _initPlayer().then<Player>((player) async {
+      if (_playerCount == 0) {
+        await player.dispose();
+        throw StateError('player page closed during init');
+      }
+      _videoPlayerController = player;
+      return player;
+    }).whenComplete(() {
+      if (identical(_initPlayerFuture, future)) {
+        _initPlayerFuture = null;
+      }
+    });
+    _initPlayerFuture = future;
+    return future;
+  }
+
+  /// 进入视频页时直接进入全屏（自动全屏开启时）：
+  /// 同步设置全屏状态，让页面第一帧即为全屏布局，
+  /// 不再先渲染普通页面、之后再切换为满屏全屏
+  void enterFullScreenOnEntry({required bool isVertical}) {
+    if (!autoEnterFullScreen || isFullScreen.value) return;
+    if (screenRatio == 0.0) {
+      try {
+        final size = DeviceUtils.size;
+        if (size.width > 0 && size.height > 0) {
+          screenRatio = size.height / size.width;
+        }
+      } catch (_) {}
+    }
+    _setFullScreen(true);
+    if (PlatformUtils.isMobile) {
+      hideSystemBar();
+      changeOrientation(isVertical: isVertical);
+    } else {
+      enterDesktopFullScreen();
+    }
+  }
+
   Future<Player> _initPlayer() async {
     assert(_videoPlayerController == null);
     final opt = {
@@ -910,15 +971,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     var player = _videoPlayerController;
 
     if (player == null) {
-      player = await _initPlayer();
+      player = await _ensurePlayer();
       if (_playerCount == 0) {
         _removeListeners();
-        player.dispose();
-        player = null;
-        _videoController = null;
         return;
       }
-      _videoPlayerController = player;
       if (isAnim && superResolutionType.value != .disable) {
         await setShader();
       }

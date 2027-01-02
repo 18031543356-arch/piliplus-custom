@@ -182,6 +182,17 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
   // 获取视频资源，初始化播放器
   void videoSourceInit() {
+    if (videoDetailController.autoPlay) {
+      final playerController = videoDetailController.plPlayerController;
+      // 与视频地址请求并行预热播放器内核，缩短起播等待
+      playerController.prewarmPlayer();
+      if (playerController.autoEnterFullScreen) {
+        // 自动全屏：页面第一帧即全屏，去掉“先普通页面、后放大成全屏”的过程
+        playerController.enterFullScreenOnEntry(
+          isVertical: videoDetailController.isVertical.value,
+        );
+      }
+    }
     videoDetailController.queryVideoUrl(autoFullScreenFlag: true);
     if (videoDetailController.autoPlay) {
       plPlayerController = videoDetailController.plPlayerController;

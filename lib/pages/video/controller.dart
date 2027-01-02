@@ -851,7 +851,8 @@ class VideoDetailController extends GetxController
 
     if (result case Success(:final response)) {
       data = response;
-      if (data.dash != null) await _supplementVideoQualities();
+      // 不阻塞起播：缺失的清晰度在后台补充，避免多等一次接口往返
+      if (data.dash != null) unawaited(_supplementVideoQualities());
 
       languages.value = data.language?.items;
       currLang.value = data.curLanguage;
